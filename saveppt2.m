@@ -172,24 +172,38 @@
 %  Added template & notes features
 %  Added multiple calling functions
 %  Restructured calling sequence
+%
+% Ver 4.0, Updated 2024
+%  Updated for MATLAB R2020+ compatibility
+%  Replaced deprecated nargchk with narginchk
+%  Replaced deprecated strmatch with startsWith
+%  Modernized I/O parsing and code structure
+%  Updated PowerPoint automation for latest Office versions
+%  Improved error handling and code formatting
 
 function varargout=saveppt2(varargin)
 %% Establish valid save file name:
 if nargin<1
-    [fname, fpath] = uiputfile('*.ppt');
-    if fpath == 0; return; end
+    [fname, fpath] = uiputfile({'*.ppt;*.pptx','PowerPoint Files (*.ppt, *.pptx)';'*.ppt','PowerPoint 97-2003 (*.ppt)';'*.pptx','PowerPoint 2007+ (*.pptx)'});
+    if fpath == 0
+        return
+    end
     filespec = fullfile(fpath,fname);
 elseif strcmp(varargin{1},'ppt')
     % If the first input is the Powerpoint COM object
 else
     % Otherwise the first input is the desired filename.
-    filespec=varargin{1};
-    varargin(1)='';
+    filespec = varargin{1};
+    varargin(1) = [];
     % If the path is empty, use current working directory. If the extension
-    % is blank, add .ppt then create full windows path.
+    % is blank, add .pptx (modern format) then create full windows path.
     [fpath,fname,fext] = fileparts(filespec);
-    if isempty(fpath); fpath = pwd; end
-    if isempty(fext); fext = '.ppt'; end
+    if isempty(fpath)
+        fpath = pwd;
+    end
+    if isempty(fext)
+        fext = '.pptx';  % Default to modern format
+    end
     filespec = fullfile(fpath,[fname,fext]);
 end
 
@@ -204,27 +218,27 @@ if numel(varargin)>0
         {'driver','drivers','d'},{'resolution','res'},{'render','r'},... % Title, Resolution and Render Calls
         {'halign','h'},{'valign','v'},{'padding','pad','p'},{'columns','col','c'}}; % Align, padding and column calls.
     % Validate additional input
-    addlParms=validateInput(varargin,validParameters);
+    addlParms = validateInput(varargin,validParameters);
 else
     % Just make addlParms an empty struct so that 'isfield' doesn't error
     % out.
-    addlParms=struct;
+    addlParms = struct();
 end
 
 %% Parameter Sanity Checks
 
 % PowerPoint File & Init cannot both be specified at the same time.
-if isfield(addlParms,'init')&&isfield(addlParms,'ppt')
-    error('Both init and ppt can not be specified at the same time. Call init first, then use ppt');
+if isfield(addlParms,'init') && isfield(addlParms,'ppt')
+    error('saveppt2:InvalidArgs','Both init and ppt cannot be specified at the same time. Call init first, then use ppt');
 end
 % PowerPoint Close & Init cannot both be specified at the same time
-if isfield(addlParms,'init')&&isfield(addlParms,'close')
+if isfield(addlParms,'init') && isfield(addlParms,'close')
     warning('saveppt2:InitQuit','Both init and quit should not be specified at the same time, ignoring close.');
-    addlParms=rmfield(addlParms,'close');
+    addlParms = rmfield(addlParms,'close');
 end
-% If close is specified, force to save the powerpoint.
+% If close is specified, force to save the PowerPoint.
 if isfield(addlParms,'close')
-    addlParms.save=true;
+    addlParms.save = true;
 end
 %% Initialize PowerPoint
 % If the user has passed a previous PowerPoint session:
@@ -232,23 +246,23 @@ if isfield(addlParms,'ppt')
     % Validate that the PPT object passed is actually a PPT object
     % Try 10 times to get parameters from the ppt object, waiting on
     % ActiveX to catch up.
-    op=-1;
-    for i=1:10
+    op = [];
+    for i = 1:10
         try
             % Make sure it's a valid object.
             addlParms.ppt.ReadOnly;
-            op=addlParms.ppt;
-            break;
+            op = addlParms.ppt;
+            break
         catch
-            pause(2);
+            pause(0.1); % Reduced from 2 seconds for better performance
         end
     end
-    if op==-1
-        error('Failed invoking object. Verify that it is a PPT object as returned from a saveppt2(file,''init'') function.');
+    if isempty(op)
+        error('saveppt2:InvalidObject','Failed invoking object. Verify that it is a PPT object as returned from a saveppt2(file,''init'') function.');
     end
     % Otherwise assign it to the 'open presentation' variable and get the
-    % powerpoint application object.
-    ppt=op.Application;
+    % PowerPoint application object.
+    ppt = op.Application;
     % If save or close is set
     if checkParm(addlParms,'save')
         % Save the file
@@ -271,51 +285,55 @@ if isfield(addlParms,'ppt')
         return;
     end
 else
-    % If a powerpoint object isn't passed, open one.
-    ppt=-1;
-    % Try 10 times to open powerpoint ActiveX with a 2 second pause in between.
-    % Sometimes the OS and ActiveX controls take a few seconds to
-    % 'catch up'
-    for i=1:10
+    % If a PowerPoint object isn't passed, open one.
+    ppt = [];
+    % Try 10 times to open PowerPoint ActiveX with a short pause in between.
+    % Sometimes the OS and ActiveX controls take a moment to 'catch up'
+    for i = 1:10
         try
             ppt = actxserver('PowerPoint.Application');
-            ppt.visible;
-            break;
-        catch
-            pause(2);
+            ppt.visible; % Test access
+            break
+        catch ME
+            if i == 10
+                error('saveppt2:PowerPointError','Error opening PowerPoint: %s',ME.message);
+            end
+            pause(0.1); % Reduced from 2 seconds for better performance
         end
     end
-    if ppt==-1
-        error('Error opening PowerPoint');
+    if isempty(ppt)
+        error('saveppt2:PowerPointError','Error opening PowerPoint after 10 attempts');
     end
     % Check if the savefile exists.
     if exist(filespec,'file')
         % If the save file already exists, the template cannot be applied.
         if isfield(addlParms,'template')
-            addlParms=rmfield(addlParms,'template');
+            addlParms = rmfield(addlParms,'template');
             warning('saveppt2:fileexist','Save file exists, skipping opening template');
         end
-        % Try 10 times to open the file with a 2 second pause in between.
-        % Sometimes the OS and ActiveX controls take a few seconds to
-        % 'catch up'
-        op=-1;
-        for i=1:10
+        % Try 10 times to open the file with a short pause in between.
+        % Sometimes the OS and ActiveX controls take a moment to 'catch up'
+        op = [];
+        for i = 1:10
             try
                 op = invoke(ppt.Presentations,'Open',filespec,[],[],0);
-                break;
-            catch
-                pause(2);
+                break
+            catch ME
+                if i == 10
+                    error('saveppt2:FileOpenError','Error opening file: %s - %s',filespec,ME.message);
+                end
+                pause(0.1); % Reduced from 2 seconds for better performance
             end
         end
-        if op==-1
-            error('Error opening file: %s',filespec);
+        if isempty(op)
+            error('saveppt2:FileOpenError','Error opening file: %s',filespec);
         end
     else
         % If a template is specified
         if isfield(addlParms,'template')
-            addlParms.template=abspath(addlParms.template);
+            addlParms.template = abspath(addlParms.template);
             % Check that the file exists
-            if ~exist(addlParms.template,'file');
+            if ~exist(addlParms.template,'file')
                 warning('saveppt2:notemplate','Template file does not exist, skipping.');
                 op = invoke(ppt.Presentations,'Add');
             else
@@ -328,86 +346,86 @@ else
     end
     % If saveppt2 was just called to init the plots, return the PowerPoint
     % presentation object.
-    if isfield(addlParms,'init')&&addlParms.init
-        varargout{1}=op;
-        return;
+    if isfield(addlParms,'init') && addlParms.init
+        varargout{1} = op;
+        return
     end
 end
 
 % Set Visibility.
 if checkParm(addlParms,'visible')
-    ppt.visible=1;
+    ppt.visible = 1;
 end
 %% Additional Parameter Sanity Checks
 % Validate that halign is a valid setting
-if isfield(addlParms,'halign')&&~any(strcmpi(addlParms.halign,{'left','center','right'}))
+if isfield(addlParms,'halign') && ~any(strcmpi(addlParms.halign,{'left','center','right'}))
     warning('saveppt2:InvalidHalign','Invalid horizontal align "%s" specified, ignoring',addlParms.halign);
-    addlParms=rmfield(addlParms,'halign');
+    addlParms = rmfield(addlParms,'halign');
 end
 % Validate that valign is a valid setting
-if isfield(addlParms,'valign')&&~any(strcmpi(addlParms.valign,{'top','center','bottom'}))
+if isfield(addlParms,'valign') && ~any(strcmpi(addlParms.valign,{'top','center','bottom'}))
     warning('saveppt2:InvalidValign','Invalid vertical align "%s" specified, ignoring',addlParms.valign);
-    addlParms=rmfield(addlParms,'valign');
+    addlParms = rmfield(addlParms,'valign');
 end
 % If there is more than 1 figure, scale must be enabled so that all of the
 % figures will fit on a slide.
-if isfield(addlParms,'figure')&&length(addlParms.figure)>1
-    if isfield(addlParms,'scale')&&addlParms.scale==false
+if isfield(addlParms,'figure') && numel(addlParms.figure) > 1
+    if isfield(addlParms,'scale') && addlParms.scale == false
         warning('saveppt2:ScaleForced','More than one figure given, scaling forced to enable so that the plots will fit');
     end
-    addlParms.scale=true;
+    addlParms.scale = true;
 end
 % Stretch only makes sense when used with scale. Ignore otherwise
-if ~checkParm(addlParms,'scale')&&checkParm(addlParms,'stretch')
+if ~checkParm(addlParms,'scale') && checkParm(addlParms,'stretch')
     warning('saveppt2:ScaleForcedStretch','Stretch is enabled, scaling forced to enabled.');
-    addlParms.scale=true;
+    addlParms.scale = true;
 end
 % Comments only works when the PowerPoint is visible.
-if ~checkParm(addlParms,'visible')&&checkParm(addlParms,'comments')
-    error('Visibility must be enabled to use comments.');
+if ~checkParm(addlParms,'visible') && checkParm(addlParms,'comments')
+    error('saveppt2:VisibilityRequired','Visibility must be enabled to use comments.');
 end
 % Validate padding input
 if isfield(addlParms,'padding')
     % Make sure that padding is a number
     if ~isnumeric(addlParms.padding)
-        addlParms=rmfield(addlParms,'padding');
+        addlParms = rmfield(addlParms,'padding');
         warning('saveppt2:IncorrectPadding','Padding non-numeric. Must be [l, r, t, b] or a single number, ignoring.')
         % Validate padding size
-    elseif ~any(size(addlParms.padding,2)==[1 4])
-        addlParms=rmfield(addlParms,'padding');
+    elseif ~any(size(addlParms.padding,2) == [1 4])
+        addlParms = rmfield(addlParms,'padding');
         warning('saveppt2:IncorrectPaddingSize','Incorrect Padding Size. Must be [l, r, t, b] or a single number, ignoring.')
         % If padding is just one number, fill in so that all of the numbers are
         % the same
-    elseif size(addlParms.padding,2)==1
-        addlParms.padding=repmat(addlParms.padding,1,4);
+    elseif size(addlParms.padding,2) == 1
+        addlParms.padding = repmat(addlParms.padding,1,4);
     end
 end
 
 %% Set up defaults
 % If no text for title is specified, set it to blank
-if checkParm(addlParms,'title');
-    addlParms.title='';
+if checkParm(addlParms,'title')
+    addlParms.title = '';
 end
 % If no text for textbox is specified, set it to blank
-if checkParm(addlParms,'text');
-    addlParms.text='';
+if checkParm(addlParms,'text')
+    addlParms.text = '';
 end
 % If no text for comment is specified, set it to blank
-if checkParm(addlParms,'comments');
-    addlParms.comments='';
+if checkParm(addlParms,'comments')
+    addlParms.comments = '';
 end
 % If no note is specified, clear it and give a warning
-if checkParm(addlParms,'notes');
+if checkParm(addlParms,'notes')
     warning('saveppt2:NoNoteGiven','No note was specified');
-    addlParms=rmfield(addlParms,'notes');
+    addlParms = rmfield(addlParms,'notes');
 end
 % Stretch was not specified
-if ~isfield(addlParms,'stretch');
-    addlParms.stretch=true;
+if ~isfield(addlParms,'stretch')
+    addlParms.stretch = true;
 end
 % Scale was not specified
-if ~isfield(addlParms,'scale');
-    addlParms.scale=true;
+if ~isfield(addlParms,'scale')
+    addlParms.scale = true;
 end
 % Comments only work when the PowerPoint slide is visible.
 if ~checkParm(addlParms,'visible')&&isfield(addlParms,'comments')
@@ -415,12 +433,12 @@ if ~checkParm(addlParms,'visible')&&isfield(addlParms,'comments')
     addlParms=rmfield(addlParms,'comments');
 end
 % Default the number of columns to 2
-if ~isfield(addlParms,'columns')||checkParm(addlParms,'columns')
-    addlParms.columns=2;
+if ~isfield(addlParms,'columns') || checkParm(addlParms,'columns')
+    addlParms.columns = 2;
 end
 % If no close is specified, default to close the fields.
-if ~isfield(addlParms,'close')&&~isfield(addlParms,'ppt')
-    addlParms.close=true;
+if ~isfield(addlParms,'close') && ~isfield(addlParms,'ppt')
+    addlParms.close = true;
 end
 %% Configure Print Options
 % Validate all of the figures
@@ -428,19 +446,19 @@ if isfield(addlParms,'figure')
     % Meaning they just put 'Figure', but didn't specify one, default
     % behavior for print, just remove the field
     if checkParm(addlParms,'figure')
-        addlParms=rmfield(addlParms,'figure');
+        addlParms = rmfield(addlParms,'figure');
     else
         % More than 4 figures makes it hard to read
-        if length(addlParms.figure)>4
-            warning('saveppt2:TooManyFigures','More than 4 figures is not reccomended')
+        if numel(addlParms.figure) > 4
+            warning('saveppt2:TooManyFigures','More than 4 figures is not recommended')
         end
     end
     % Check that the figures actually exist
-    for i=1:length(addlParms.figure)
+    for i = 1:numel(addlParms.figure)
         try
-            a=get(addlParms.figure(i));
-        catch
-            error('saveppt2:FigureDoesNotExist',['Figure ' addlParms.figure(i) ' does not exist']);
+            get(addlParms.figure(i));
+        catch ME
+            error('saveppt2:FigureDoesNotExist','Figure %d does not exist: %s',addlParms.figure(i),ME.message);
         end
     end
 else
@@ -449,14 +467,14 @@ else
 end
 % Resolution options
 if isfield(addlParms,'resolution')
-    resOpt=['-r ' num2str(addlParms.resolution)];
+    resOpt = sprintf('-r%d',addlParms.resolution);
 else
-    resOpt='';
+    resOpt = '';
 end
 % Driver options
 if isfield(addlParms,'driver')
-    if strmatch(addlParms.driver(1),'d')
-        addlParms.driver(1)='';
+    if ~isempty(addlParms.driver) && startsWith(lower(addlParms.driver),'d')
+        addlParms.driver = addlParms.driver(2:end);
     end
     switch lower(addlParms.driver)
         case 'meta'
@@ -494,30 +512,30 @@ end
 slide_H = op.PageSetup.SlideHeight;
 slide_W = op.PageSetup.SlideWidth;
 % Get current number of slides:
-slide_count = get(op.Slides,'Count');
+slide_count = op.Slides.Count;
 % Add a new slide (with title object):
-slide_count = int32(double(slide_count)+1);
+slide_count = int32(double(slide_count) + 1);
 % Create the appropriate slide (w or w/o title)
 if isfield(addlParms,'title')
     % Slide with Title
-    if addlParms.figure(1)==0 % Title slide only.
+    if addlParms.figure(1) == 0 % Title slide only.
         new_slide = invoke(op.Slides,'Add',slide_count,1);
     else % Title slide with plots.
         new_slide = invoke(op.Slides,'Add',slide_count,11);
         % Set the text frame to autosize
-        new_slide.Shapes.Title.TextFrame.AutoSize=1;
+        new_slide.Shapes.Title.TextFrame.AutoSize = 1;
         % If padding is specified, use that.
         if isfield(addlParms,'padding')
             set(new_slide.Shapes.Title,'Top',addlParms.padding(3));
         else
             % Otherwise move the title up towards the top of the scope
-            set(new_slide.Shapes.Title,'Top',get(new_slide.Shapes.Title.TextFrame.TextRange.Font,'Size')/4);
+            set(new_slide.Shapes.Title,'Top',new_slide.Shapes.Title.TextFrame.TextRange.Font.Size/4);
         end
         % Resize the title so that it is the width of the slide
         set(new_slide.Shapes.Title,'Left',0);
         set(new_slide.Shapes.Title,'Width',slide_W);
         % Set the 'top' of where the bottom of the title is.
-        top=get(new_slide.Shapes.Title,'Top')+get(new_slide.Shapes.Title,'Height');
+        top = new_slide.Shapes.Title.Top + new_slide.Shapes.Title.Height;
     end
     % Set the text in the title to the specified title
     set(new_slide.Shapes.Title.TextFrame.TextRange,'Text',addlParms.title);
@@ -525,37 +543,37 @@ else
     % Slide with No Title
     new_slide = invoke(op.Slides,'Add',slide_count,12);
     if isfield(addlParms,'padding')
-        top=addlParms.padding(3);
+        top = addlParms.padding(3);
     else
-        top=0;
+        top = 0;
     end
 end
 % If padding is given, use that (top is specified above)
 if isfield(addlParms,'padding')
-    left=addlParms.padding(1);
-    right=addlParms.padding(2);
-    bottom=addlParms.padding(4);
+    left = addlParms.padding(1);
+    right = addlParms.padding(2);
+    bottom = addlParms.padding(4);
 else
-    bottom=0;
-    left=0;
-    right=0;
+    bottom = 0;
+    left = 0;
+    right = 0;
 end
 %% Figure Functions
 % Calculate the number of rows and columns
-fig.count=length(addlParms.figure);
-fig.rows=(floor((fig.count-1)/addlParms.columns))+1;
-fig.columns=min(fig.count,addlParms.columns);
+fig.count = numel(addlParms.figure);
+fig.rows = floor((fig.count-1)/addlParms.columns) + 1;
+fig.columns = min(fig.count,addlParms.columns);
 % For each figure
-for i=1:fig.count
+for i = 1:fig.count
     % For title page only, skip.
-    if addlParms.figure(i)==0
-        continue;
+    if addlParms.figure(i) == 0
+        continue
     end
     % Determine what row and column the current figure is on
-    row=floor((i-1)/addlParms.columns);
-    column=mod(i-1,addlParms.columns);
+    row = floor((i-1)/addlParms.columns);
+    column = mod(i-1,addlParms.columns);
     % Copy the figure to the clipboard
-    print(addlParms.driver,['-f' num2str(addlParms.figure(i))],rendOpt,resOpt);
+    print(addlParms.driver,sprintf('-f%d',addlParms.figure(i)),rendOpt,resOpt);
     % Paste the contents of the Clipboard:
     pic1 = invoke(new_slide.Shapes,'Paste');
     % Get height and width of picture:
@@ -563,16 +581,16 @@ for i=1:fig.count
     pic_W = get(pic1,'Width');
     % If scale is specified:
     if checkParm(addlParms,'scale')
-        % If stretch is specified, scretch the figure to it's 'box' (full
+        % If stretch is specified, stretch the figure to its 'box' (full
         % page if there is only 1)
         if checkParm(addlParms,'stretch')
-            set(pic1,'LockAspectRatio','msoFalse')
+            set(pic1,'LockAspectRatio','msoFalse');
             set(pic1,'Width',(slide_W-(left+right))/fig.columns);
             set(pic1,'Height',(slide_H-(top+bottom))/fig.rows);
         else
             % Determine if the height or the width will be the constraint,
             % then set the picture height or width accordingly
-            if ((slide_H)/fig.rows)/((slide_W)/fig.columns)>(pic_H+(top+bottom))/(pic_W+(left+right))
+            if ((slide_H)/fig.rows)/((slide_W)/fig.columns) > (pic_H+(top+bottom))/(pic_W+(left+right))
                 set(pic1,'Width',(slide_W-(left+right))/fig.columns);
             else
                 set(pic1,'Height',(slide_H-(top+bottom))/fig.rows);
@@ -580,16 +598,17 @@ for i=1:fig.count
         end
     end
     % Get the figure height and widths
-    fig.width=get(pic1,'Width');
-    fig.height=get(pic1,'Height');
+    fig.width = get(pic1,'Width');
+    fig.height = get(pic1,'Height');
     % Do a vertical alignment based on input
     if isfield(addlParms,'valign')
-        if strcmpi(addlParms.valign,'center')
-            set(pic1,'Top',top+0.5*(slide_H-(fig.height*fig.rows+top+bottom))+fig.height*row);
-        elseif strcmpi(addlParms.valign,'top')
-            set(pic1,'Top',top+fig.height*row);
-        elseif strcmpi(addlParms.valign,'bottom')
-            set(pic1,'Top',slide_H-(fig.height*fig.rows+bottom)+fig.height*row);
+        switch lower(addlParms.valign)
+            case 'center'
+                set(pic1,'Top',top+0.5*(slide_H-(fig.height*fig.rows+top+bottom))+fig.height*row);
+            case 'top'
+                set(pic1,'Top',top+fig.height*row);
+            case 'bottom'
+                set(pic1,'Top',slide_H-(fig.height*fig.rows+bottom)+fig.height*row);
         end
     else
         % Or default to center
@@ -597,71 +616,72 @@ for i=1:fig.count
     end
     % Do a horizontal alignment based on input
     if isfield(addlParms,'halign')
-        if strcmpi(addlParms.halign,'center')
-            set(pic1,'Left',left+0.5*(slide_W-(fig.width*min(fig.count-fig.columns*row,fig.columns)+left+right))+fig.width*column);
-        elseif strcmpi(addlParms.halign,'left')
-            set(pic1,'Left',left+fig.width*column);
-        elseif strcmpi(addlParms.halign,'right')
-            set(pic1,'Left',slide_W-(fig.width*min(fig.count-fig.columns*row,fig.columns)+left+right)+fig.width*column);
+        switch lower(addlParms.halign)
+            case 'center'
+                set(pic1,'Left',left+0.5*(slide_W-(fig.width*min(fig.count-fig.columns*row,fig.columns)+left+right))+fig.width*column);
+            case 'left'
+                set(pic1,'Left',left+fig.width*column);
+            case 'right'
+                set(pic1,'Left',slide_W-(fig.width*min(fig.count-fig.columns*row,fig.columns)+left+right)+fig.width*column);
         end
     else
-        % Or default
+        % Or default to center
         set(pic1,'Left',left+0.5*(slide_W-(fig.width*min(fig.count-fig.columns*row,fig.columns)+left+right))+fig.width*column);
     end
 end
 % Clean up notes & text box strings.
-text={'notes','text','comments'};
-for i=1:numel(text)
+textFields = {'notes','text','comments'};
+for i = 1:numel(textFields)
     % If the notes are a number, convert it to text
-    if isfield(addlParms,text{i})
-        if isnumeric(addlParms.(text{i}))
-            addlParms.(text{i})=num2str(addlParms.(text{i}));
+    if isfield(addlParms,textFields{i})
+        if isnumeric(addlParms.(textFields{i}))
+            addlParms.(textFields{i}) = num2str(addlParms.(textFields{i}));
         else
-            % Convert \n & \t into characters for powerpoint
+            % Convert \n & \t into characters for PowerPoint
             warning('off','MATLAB:strrep:InvalidInputType');
-            addlParms.(text{i})=strrep(addlParms.(text{i}),'\t',9);
-            addlParms.(text{i})=strrep(addlParms.(text{i}),'\n',13);
-            % Convert \n into characters for powerpoint, if added via
+            addlParms.(textFields{i}) = strrep(addlParms.(textFields{i}),'\t',char(9));
+            addlParms.(textFields{i}) = strrep(addlParms.(textFields{i}),'\n',char(13));
+            % Convert \n into characters for PowerPoint, if added via
             % sprintf, eg note=sprintf('%s\n%s','Hello','World');
-            addlParms.(text{i})(addlParms.(text{i})==10)=13;
+            addlParms.(textFields{i})(addlParms.(textFields{i})==10) = 13;
         end
     end
 end
 % Add notes if they are specified
 if isfield(addlParms,'notes')
     % Taken from this page: http://www.mahipalreddy.com/vba.htm
-    if get(new_slide.notesPage.Shapes,'Count')==0
+    if new_slide.notesPage.Shapes.Count == 0
         % Still haven't figured this Matlab -> VBA out. AddRect returns an
         % error
         warning('saveppt2:nonoteadded','No note box found, none added');
     else
         % For each of the shapes, loop through until you find one with a
         % text frame.
-        for i=1:get(new_slide.notesPage.Shapes,'Count')
+        for i = 1:new_slide.notesPage.Shapes.Count
             % If it has a text frame, set the text and break out of the
             % loop.
-            if strcmp(get(new_slide.notesPage.Shape.Item(i),'HasTextFrame'),'msoTrue')
-                set(new_slide.notesPage.Shape.Item(i).TextFrame.TextRange,'Text',addlParms.notes);
-                break;
+            if strcmp(new_slide.notesPage.Shapes.Item(i).HasTextFrame,'msoTrue')
+                set(new_slide.notesPage.Shapes.Item(i).TextFrame.TextRange,'Text',addlParms.notes);
+                break
             end
         end
     end
 end
 % If comment field is specified
 if isfield(addlParms,'comments')
-    new_comment=invoke(new_slide.Shapes,'AddComment');
+    new_comment = invoke(new_slide.Shapes,'AddComment');
     set(new_comment.TextFrame.TextRange,'Text',addlParms.comments);
 end
 % Add textbox if it is specified
 if isfield(addlParms,'text')
-    new_text=invoke(new_slide.Shapes,'AddTextbox','msoTextOrientationHorizontal',0,0,720,540/4);
+    new_text = invoke(new_slide.Shapes,'AddTextbox','msoTextOrientationHorizontal',0,0,720,540/4);
     set(new_text.TextFrame.TextRange,'Text',addlParms.text);
 end
 %% Exit Functions
 % If saveppt2 was called after an init as part of a batch process, just
 % return
-if isfield(addlParms,'ppt');
-    return;
+if isfield(addlParms,'ppt')
+    return
 end
 % Save the file
 if ~exist(filespec,'file')
@@ -684,24 +704,24 @@ if checkParm(addlParms,'close')
         % additional 0.001 seconds to execution, but helps prevent failures in
         % loops.
         % If it doesn't exit by 1000, return anyway
-        for i=1:1000;
+        for i = 1:1000
             try
                 % Try to get parameter
-                op.ReadOnly
+                op.ReadOnly;
             catch
                 % When an error is thrown (the ActiveX object is destroyed), return
-                return;
+                return
             end
         end
-        if ppt.Presentations.Count==0
+        if ppt.Presentations.Count == 0
             invoke(ppt,'Quit');
-            for i=1:1000;
+            for i = 1:1000
                 try
                     % Try to get parameter
-                    ppt.visible
+                    ppt.visible;
                 catch
                     % When an error is thrown (the ActiveX object is destroyed), return
-                    return;
+                    return
                 end
             end
         end
@@ -709,28 +729,29 @@ if checkParm(addlParms,'close')
 else
     % If the user isn't closing the presentation and is assigning the
     % PowerPoint presentation object to a variable, return it.
-    if nargout==1
-        varargout{1}=op;
+    if nargout == 1
+        varargout{1} = op;
     end
 end
 end
 
 %% Supporting Functions. Here Be Dragons.
 % Check to see if the parameters is 'set'
-function result=checkParm(addlParms,parm)
-result=0;
-try
-    if isfield(addlParms,parm)
-        if islogical(addlParms.(parm))&&addlParms.(parm)==true
-            result=1;
+function result = checkParm(addlParms,parm)
+    % Check to see if the parameter is 'set' (true)
+    result = false;
+    try
+        if isfield(addlParms,parm)
+            if islogical(addlParms.(parm)) && addlParms.(parm) == true
+                result = true;
+            end
         end
+    catch
+        % If field access fails, parameter is not set
     end
-catch
-end
-return
 end
 
-function parameters=validateInput(argsIn,validParameters,force)
+function parameters = validateInput(argsIn,validParameters,force)
 %VALIDATEINPUT  Validate input for m-files
 %   parameters - validateInput(varargin,validParameters,[force])
 %   varargin - passed directly from the parent script.
@@ -771,120 +792,124 @@ function parameters=validateInput(argsIn,validParameters,force)
 % Created: Apr 2010
 % Copyright 2010
 
-error(nargchk(1, 3, nargin, 'struct'))
-if nargin<3
-    force=false;
+narginchk(1, 3)
+if nargin < 3
+    force = false;
 else
-    force=logical(force);
+    force = logical(force);
 end
-i=1; % Set loop variable
-while i<=numel(argsIn) % Do until the end of
+i = 1; % Set loop variable
+while i <= numel(argsIn) % Do until the end of
     % Determine if the current input is a valid parameter.
-    [validParameter,parmName]=valid(argsIn{i},validParameters);
-    % If it is not a valid input, die with errror.
+    [validParameter,parmName] = valid(argsIn{i},validParameters);
+    % If it is not a valid input, die with error.
     if ~validParameter
-        error('validateInput:UnknownParameter',['Unknown Parameter: ' argsIn{i}]);
+        error('validateInput:UnknownParameter','Unknown Parameter: %s',argsIn{i});
     end
     % If the parameter is the 'last' input or the next argument is a valid
     % input.
-    if i+1>numel(argsIn)||valid(argsIn{i+1},validParameters)
+    if i+1 > numel(argsIn) || valid(argsIn{i+1},validParameters)
         % Set the parameter to true (used for 'optional' calls)
-        parameters.(parmName)=true;
-        i=i+1; % Increment counter by 1
+        parameters.(parmName) = true;
+        i = i+1; % Increment counter by 1
     else
         % Otherwise, use the next 'input' as the parameter's value
-        parameters.(parmName)=argsIn{i+1};
-        % If the value is logical and true, sit it to true.
+        parameters.(parmName) = argsIn{i+1};
+        % If the value is logical and true, set it to true.
         try
-            if islogical(parameters.(parmName))&&parameters.(parmName)==true
-                parameters.(parmName)=true;
+            if islogical(parameters.(parmName)) && parameters.(parmName) == true
+                parameters.(parmName) = true;
                 % If it is 'yes' or 'on', set it to true.
-            elseif strcmpi(parameters.(parmName),'yes')||strcmpi(parameters.(parmName),'on')||strcmpi(parameters.(parmName),'true')
-                parameters.(parmName)=true;
-            elseif strcmpi(parameters.(parmName),'no')||strcmpi(parameters.(parmName),'off')||strcmpi(parameters.(parmName),'false')
-                parameters.(parmName)=false;
+            elseif any(strcmpi(parameters.(parmName),{'yes','on','true'}))
+                parameters.(parmName) = true;
+            elseif any(strcmpi(parameters.(parmName),{'no','off','false'}))
+                parameters.(parmName) = false;
                 % If it is a number (that may have been passed as a string,
                 % then convert it to a number
-            elseif ischar(parameters.(parmName))&&~isnan(str2double(parameters.(parmName)))
-                parameters.(parmName)=str2double(parameters.(parmName));
+            elseif ischar(parameters.(parmName)) && ~isnan(str2double(parameters.(parmName)))
+                parameters.(parmName) = str2double(parameters.(parmName));
             end
         catch
         end
-        i=i+2; % Increment counter by 2
+        i = i+2; % Increment counter by 2
     end
 end
 if ~force
-    return;
+    return
 end
-for j=1:numel(validParameters)
+for j = 1:numel(validParameters)
     % Get the parameter name.
     if iscell(validParameters{j})
-        name=validParameters{j}{1};
+        name = validParameters{j}{1};
     else
-        name=validParameters{j};
+        name = validParameters{j};
     end
     % If the parameter is not set, set it to false.
     if ~isfield(parameters,name)
-        parameters.(name)=false;
+        parameters.(name) = false;
     end
 end
 end
 
 function [validParameter,name] = valid(parameter,validParameters)
-% By default the current parameter isn't valid.
-validParameter=false;
-name=''; % Set the parameter name to something, in case nothing is returned.
-% For each of the validParameters
-for j=1:numel(validParameters)
-    % If the parameter is a cell.
-    if iscell(validParameters{j})
-        % For each option in the cell
-        for k=1:numel(validParameters{j})
-            % If the parameter directly matches OR the first character is a
-            % '-' and the rest of the string match.
+    % By default the current parameter isn't valid.
+    validParameter = false;
+    name = ''; % Set the parameter name to something, in case nothing is returned.
+    % For each of the validParameters
+    for j = 1:numel(validParameters)
+        % If the parameter is a cell.
+        if iscell(validParameters{j})
+            % For each option in the cell
+            for k = 1:numel(validParameters{j})
+                % If the parameter directly matches OR the first character is a
+                % '-' and the rest of the string match.
+                try
+                    if strcmpi(validParameters{j}{k},parameter) || ...
+                            (numel(parameter) > 0 && strcmpi(parameter(1),'-') && ...
+                            strcmpi(validParameters{j}{k},parameter(2:end)))
+                        validParameter = true; % Set as a valid parameter.
+                        name = validParameters{j}{1}; % Return the first cell as the variable name
+                        return
+                    end
+                catch
+                end
+            end
+        else
+            % If the validParameter isn't a cell, just directly compare it.
             try
-                if strcmpi(validParameters{j}{k},parameter)||(strcmpi(parameter(1),'-')&&strcmpi(validParameters{j}{k},parameter(2:end)))
-                    validParameter=true; % Set as a valid parameter.
-                    name=validParameters{j}{1}; % Return the first cell as the variable name'
-                    return;
+                if strcmpi(validParameters{j},parameter) || ...
+                        (numel(parameter) > 0 && strcmpi(parameter(1),'-') && ...
+                        strcmpi(validParameters{j},parameter(2:end)))
+                    name = validParameters{j};
+                    validParameter = true;
+                    return
                 end
             catch
             end
         end
-    else
-        % If the validParameter isn't a cell, just directly compare it.
-        try
-            if strcmpi(validParameters{j},parameter)||(strcmpi(parameter(1),'-')&&strcmpi(validParameters{j},parameter(2:end)))
-                name=validParameters{j};
-                validParameter=true;
-                return;
-            end
-        catch
-        end
     end
-end
 end
 
 % Taken from xlswrite.
 %   Copyright 1984-2008 The MathWorks, Inc.
 %   $Revision: 1.1.6.16 $  $Date: 2008/12/08 21:54:45 $
-function [absolutepath]=abspath(partialpath)
-% parse partial path into path parts
-[pathname filename ext] = fileparts(partialpath);
-% no path qualification is present in partial path; assume parent is pwd, except
-% when path string starts with '~' or is identical to '~'.
-if isempty(pathname) && isempty(strmatch('~',partialpath))
-    Directory = pwd;
-elseif isempty(regexp(partialpath,'(.:|\\\\)','once')) && ...
-        isempty(strmatch('/',partialpath)) && ...
-        isempty(strmatch('~',partialpath));
-    % path did not start with any of drive name, UNC path or '~'.
-    Directory = [pwd,filesep,pathname];
-else
-    % path content present in partial path; assume relative to current directory,
-    % or absolute.
-    Directory = pathname;
-end
-% construct absulute filename
-absolutepath = fullfile(Directory,[filename,ext]);
+function absolutepath = abspath(partialpath)
+    % Parse partial path into path parts
+    [pathname,filename,ext] = fileparts(partialpath);
+    % no path qualification is present in partial path; assume parent is pwd, except
+    % when path string starts with '~' or is identical to '~'.
+    if isempty(pathname) && ~startsWith(partialpath,'~')
+        Directory = pwd;
+    elseif isempty(regexp(partialpath,'(.:|\\\\)','once')) && ...
+            ~startsWith(partialpath,'/') && ...
+            ~startsWith(partialpath,'~')
+        % path did not start with any of drive name, UNC path or '~'.
+        Directory = fullfile(pwd,pathname);
+    else
+        % path content present in partial path; assume relative to current directory,
+        % or absolute.
+        Directory = pathname;
+    end
+    % construct absolute filename
+    absolutepath = fullfile(Directory,[filename,ext]);
 end
